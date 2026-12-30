@@ -7,7 +7,6 @@ import argparse
 import hashlib
 import json
 import os
-import re
 import sys
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -24,7 +23,6 @@ INITIAL_VERSION = 7
 
 MANIFEST_CACHE_CONTROL = "public, max-age=60, must-revalidate"
 IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable"
-LEGACY_VERSION_RE = re.compile(r"^assets/(\d+)/")
 
 EXT_TO_CONTENT_TYPE = {
     ".png": "image/png",
@@ -98,20 +96,22 @@ def list_existing_blobs(s3: Any, bucket: str) -> set[str]:
     return existing
 
 
-def cleanup_legacy_objects(s3: Any, bucket: str) -> None:
+def cleanup_stale_objects(s3: Any, bucket: str, keep_keys: set[str]) -> None:
     stale_keys: list[str] = []
     paginator = s3.get_paginator("list_objects_v2")
     for page in paginator.paginate(Bucket=bucket, Prefix="assets/"):
         for obj in page.get("Contents", []):
             key = obj["Key"]
-            if key == "assets/RELEASE" or LEGACY_VERSION_RE.match(key):
+            if key not in keep_keys:
                 stale_keys.append(key)
 
     for i in range(0, len(stale_keys), 1000):
         batch = [{"Key": k} for k in stale_keys[i : i + 1000]]
         s3.delete_objects(Bucket=bucket, Delete={"Objects": batch})
     if stale_keys:
-        print(f"[cleanup] deleted {len(stale_keys)} legacy objects")
+        print(f"[cleanup] deleted {len(stale_keys)} stale object(s)")
+    else:
+        print("[cleanup] no stale objects to delete")
 
 
 def scan_assets(uires_dir: Path) -> list[dict[str, Any]]:
@@ -133,7 +133,11 @@ def scan_assets(uires_dir: Path) -> list[dict[str, Any]]:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Upload DalamudAssets to R2 as content-addressed blobs")
     parser.add_argument("--version", type=int, default=None, help="Explicit manifest version override")
-    parser.add_argument("--cleanup-legacy", action="store_true", help="Delete legacy assets/{version}/ and assets/RELEASE objects")
+    parser.add_argument(
+        "--cleanup-legacy",
+        action="store_true",
+        help="Delete all stale objects under assets/ (legacy paths and unused blobs)",
+    )
     args = parser.parse_args()
 
     uires_dir = Path("UIRes")
@@ -214,7 +218,8 @@ def main() -> int:
     purge_cache(zone_id, purge_token, [f"{cdn_base_url}/{MANIFEST_KEY}"])
 
     if args.cleanup_legacy:
-        cleanup_legacy_objects(s3, bucket)
+        keep_keys = {MANIFEST_KEY, *(f"{BLOBS_PREFIX}{item['Hash']}" for item in scanned)}
+        cleanup_stale_objects(s3, bucket, keep_keys)
 
     return 0
 

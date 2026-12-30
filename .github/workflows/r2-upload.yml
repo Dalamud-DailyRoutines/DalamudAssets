@@ -12,7 +12,7 @@ on:
         type: string
         required: false
       cleanup_legacy:
-        description: 'Delete legacy assets/{version}/ and assets/RELEASE objects'
+        description: 'Delete all stale objects under assets/ (legacy paths and unused blobs)'
         type: boolean
         default: false
 
