@@ -1,0 +1,49 @@
+name: Upload Assets to R2
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'UIRes/**'
+      - 'r2_upload.py'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Explicit manifest version override'
+        type: string
+        required: false
+      cleanup_legacy:
+        description: 'Delete legacy assets/{version}/ and assets/RELEASE objects'
+        type: boolean
+        default: false
+
+jobs:
+  upload:
+    name: Upload to R2
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: python -m pip install --quiet boto3
+
+      - name: Upload assets to R2 and purge manifest cache
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          CF_ZONE_ID: ${{ secrets.CF_ZONE_ID }}
+          CF_PURGE_API_TOKEN: ${{ secrets.CF_PURGE_API_TOKEN }}
+        run: |
+          args=()
+          if [ -n "${{ inputs.version }}" ]; then
+            args+=(--version "${{ inputs.version }}")
+          fi
+          if [ "${{ inputs.cleanup_legacy }}" = "true" ]; then
+            args+=(--cleanup-legacy)
+          fi
+          python r2_upload.py "${args[@]}"
